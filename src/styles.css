@@ -1,267 +1,577 @@
-/* 主容器样式 */
+/* ==================== 主题变量（深色默认 / .toc-light 自动适配浅色页面）==================== */
+#ai-toc-container,
+.ai-toc-peek {
+  --toc-surface: rgba(24, 24, 27, 0.94);
+  --toc-border: rgba(255, 255, 255, 0.10);
+  --toc-border-subtle: rgba(255, 255, 255, 0.08);
+  --toc-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
+  --toc-text: #f4f4f5;
+  --toc-text-secondary: #d4d4d8;
+  --toc-text-muted: #a1a1aa;
+  --toc-hover-bg: rgba(255, 255, 255, 0.08);
+  --toc-active-bg: rgba(255, 255, 255, 0.09);
+  --toc-tick: rgba(255, 255, 255, 0.28);
+  --toc-tick-w3: rgba(255, 255, 255, 0.40);
+  --toc-tick-w2: rgba(255, 255, 255, 0.56);
+  --toc-tick-w1: rgba(255, 255, 255, 0.76);
+  --toc-tick-focus: #ffffff;
+  --toc-tick-active: rgba(255, 255, 255, 0.92);
+  --toc-bookmark: #fbbf24;
+  --toc-bookmark-hover: #fcd34d;
+  --toc-scrollbar: rgba(255, 255, 255, 0.22);
+  --toc-scrollbar-hover: rgba(255, 255, 255, 0.34);
+}
+
+#ai-toc-container.toc-light,
+.ai-toc-peek.toc-light {
+  --toc-surface: rgba(255, 255, 255, 0.96);
+  --toc-border: rgba(15, 23, 42, 0.10);
+  --toc-border-subtle: rgba(15, 23, 42, 0.07);
+  --toc-shadow: 0 10px 30px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --toc-text: #18181b;
+  --toc-text-secondary: #3f3f46;
+  --toc-text-muted: #71717a;
+  --toc-hover-bg: rgba(15, 23, 42, 0.06);
+  --toc-active-bg: rgba(15, 23, 42, 0.07);
+  --toc-tick: rgba(15, 23, 42, 0.22);
+  --toc-tick-w3: rgba(15, 23, 42, 0.34);
+  --toc-tick-w2: rgba(15, 23, 42, 0.50);
+  --toc-tick-w1: rgba(15, 23, 42, 0.72);
+  --toc-tick-focus: #0f172a;
+  --toc-tick-active: rgba(15, 23, 42, 0.88);
+  --toc-bookmark: #d97706;
+  --toc-bookmark-hover: #b45309;
+  --toc-scrollbar: rgba(15, 23, 42, 0.20);
+  --toc-scrollbar-hover: rgba(15, 23, 42, 0.32);
+}
+
+/* ==================== 主容器（收起态为极简右侧细条）==================== */
 #ai-toc-container {
   position: fixed !important;
   top: 50% !important;
   transform: translateY(-50%) !important;
-  right: 20px !important; /* 保持固定距离，避免展开时跳动 */
-  width: 40px !important; /* 默认收起宽度 */
-  max-height: 60vh !important; /* 视口高度的 60%，超出部分滚动 */
+  right: 16px !important;
+  width: 36px !important;
+  max-height: 64vh !important;
   display: flex !important;
   flex-direction: column !important;
-  background-color: transparent !important; /* 默认背景透明 */
-  color: #ececf1 !important;
-  border: none !important; /* 默认无边框 */
-  border-radius: 12px !important;
-  padding: 12px 0 !important; /* 默认无左右内边距 */
-  z-index: 2147483647 !important; /* 最大 z-index，避免被页面元素遮挡 */
-  font-family: 'Söhne', 'ui-sans-serif', 'system-ui', -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif, 'Helvetica Neue', Arial, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji' !important;
+  align-items: stretch !important;
+  background-color: transparent !important;
+  color: var(--toc-text) !important;
+  border: none !important;
+  border-radius: 14px !important;
+  padding: 6px 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  z-index: 2147483647 !important;
+  font-family: 'Söhne', 'ui-sans-serif', 'system-ui', -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif, 'Helvetica Neue', Arial !important;
   font-size: 14px !important;
-  box-shadow: none !important; /* 默认无阴影 */
-  transition: width 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+  box-shadow: none !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
               background-color 0.2s ease,
               box-shadow 0.2s ease,
               padding 0.2s ease,
-              border 0.2s ease !important;
-  overflow: hidden !important; /* 裁剪溢出内容 */
-  pointer-events: auto !important; /* 确保能接收鼠标事件 */
-  will-change: width, background-color, box-shadow, padding, border !important; /* 优化动画性能 */
+              border-color 0.2s ease !important;
 }
 
-/* 鼠标悬停展开状态，或被固定时 */
-#ai-toc-container:hover,
-#ai-toc-container.pinned {
-  width: 300px !important;
-  /* 强不透明深色底：浅色模式下也能挡住页面，确保浅色文字 (#c5c5d2) 可读；
-     原 rgba(0,0,0,0.15) 在白底上近乎透明，浅色文字完全看不清 */
-  background-color: rgba(20, 20, 24, 0.92) !important;
-  backdrop-filter: blur(8px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(8px) saturate(180%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  /* 加深投影：浅色页面下面板边界依然清晰 */
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3) !important;
-  padding: 12px !important;
-  transition-duration: 0.25s !important;
-  overflow: hidden !important;
-}
-
-/* 列表容器 - 只有这部分滚动 */
-#ai-toc-list {
-  all: initial !important; /* 重置所有继承的样式 */
-  display: block !important;
-  overflow-y: auto !important;
-  overflow-x: hidden !important;
-  flex: 1 !important;
-  min-height: 0 !important;
-  max-height: inherit !important;
-  scrollbar-width: thin !important; /* Firefox 细滚动条 */
-  scrollbar-color: transparent transparent !important; /* 默认隐藏滚动条 */
-  padding-right: 4px !important;
-  /* 阻止滚动穿透到父元素 */
-  overscroll-behavior: contain !important;
-  /* 强制透明背景 */
-  background: transparent !important;
-  background-color: transparent !important;
-  /* 确保滚动容器可滚动 */
-  position: relative !important;
-  height: 100% !important;
-}
-
-/* 鼠标移入时显示滚动条 */
-#ai-toc-list:hover {
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent !important;
-}
-
-/* Chrome/Edge 滚动条样式 */
-#ai-toc-list::-webkit-scrollbar {
-  width: 6px !important;
-}
-
-#ai-toc-list::-webkit-scrollbar-track {
-  background: transparent !important;
-}
-
-#ai-toc-list::-webkit-scrollbar-thumb {
-  background: transparent !important;
-  border-radius: 3px !important;
-}
-
-#ai-toc-list:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2) !important;
-}
-
-#ai-toc-list:hover::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3) !important;
-}
-
-/* 隐藏时：!important 覆盖上方 #ai-toc-container 的 display:flex !important，
-   确保单条消息等场景下容器真正消失、不响应 hover 展开 */
+/* 隐藏态：单条消息等场景下彻底不展示 */
 #ai-toc-container.hidden {
   display: none !important;
 }
 
-/* 标题区域 */
+/* 展开态完整面板：点击展开按钮后常驻，直到点击收起或按 Esc */
+#ai-toc-container.pinned {
+  width: 300px !important;
+  background-color: var(--toc-surface) !important;
+  backdrop-filter: blur(14px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(160%) !important;
+  border: 1px solid var(--toc-border) !important;
+  box-shadow: var(--toc-shadow) !important;
+  padding: 12px !important;
+  overflow: hidden !important;
+}
+
+/* ==================== 面板标题栏（收起态彻底隐藏，不占高度）==================== */
 .ai-toc-header {
-  display: flex !important;
+  display: none !important;
   justify-content: space-between !important;
   align-items: center !important;
-  margin-bottom: 10px !important;
-  padding: 0 8px 8px 8px !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
-  font-weight: bold !important;
-  font-size: 12px !important;
-  color: #9b9b9b !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.5px !important;
-  opacity: 0 !important; /* 默认隐藏 */
-  transition: opacity 0.2s ease !important;
+  margin: 0 0 8px 0 !important;
+  padding: 0 4px 10px 10px !important;
+  border-bottom: 1px solid var(--toc-border-subtle) !important;
   white-space: nowrap !important;
-  flex-shrink: 0 !important; /* header 不收缩 */
-}
-
-#ai-toc-container:hover .ai-toc-header,
-#ai-toc-container.pinned .ai-toc-header {
-  opacity: 1 !important;
-}
-
-/* 列表项 - 强制重置外部样式 */
-.ai-toc-item {
-  all: initial !important; /* 重置所有继承的样式 */
-  position: relative !important;
-  padding: 6px 8px 6px 36px !important; /* 左侧留出空间给收藏图标 */
-  margin-bottom: 4px !important;
-  cursor: pointer !important;
-  border-radius: 6px !important;
-  color: transparent !important; /* 默认文字透明 */
-  transition: all 0.2s !important;
-  /* 强制覆盖外部页面的背景样式，防止闪烁 */
-  background: transparent !important;
-  background-color: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  /* 单行显示 */
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  /* 恢复 display 和 flex 等必要属性 */
-  display: block !important;
-  font-family: 'Söhne', 'ui-sans-serif', 'system-ui', -apple-system, sans-serif !important;
-  font-size: 14px !important;
-  line-height: 1.5 !important;
-}
-
-/* 用户消息 - 透明背景 */
-.ai-toc-item.user {
-  background: transparent !important;
-  background-color: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
-/* 容器收起时的列表项 */
-#ai-toc-container:not(:hover):not(.pinned) .ai-toc-item {
-  padding: 6px 8px 6px 24px !important; /* 收起时减少左侧 padding */
-}
-
-/* 左侧收藏区域 - 覆盖整个左侧图标区域，便于点击（只对用户消息） */
-.ai-toc-item.user::after {
-  content: '' !important;
-  position: absolute !important;
-  left: 0 !important;
-  top: 0 !important;
-  width: 32px !important;
-  height: 100% !important;
-  cursor: pointer !important;
-  z-index: 1 !important;
-}
-
-#ai-toc-container:hover .ai-toc-item,
-#ai-toc-container.pinned .ai-toc-item {
-  color: #c5c5d2 !important;
-}
-
-.ai-toc-item:hover {
-  background-color: rgba(255, 255, 255, 0.1) !important;
-  color: #fff !important;
-}
-
-/* 收藏图标 - 在左侧（只对用户消息） */
-.ai-toc-item.user::before {
-  content: '●' !important; /* 圆点，收起状态 */
-  position: absolute !important;
-  left: 14px !important; /* 收起时居中 */
-  top: 50% !important;
-  transform: translateY(-50%) !important;
-  font-size: 10px !important;
-  color: #5f6368 !important; /* 灰色 */
-  transition: all 0.2s !important;
-  opacity: 0.6 !important;
-  z-index: 2 !important; /* 在收藏区域上方 */
-}
-
-/* 收起时，已收藏状态 - 黄色圆点 */
-#ai-toc-container:not(:hover):not(.pinned) .ai-toc-item.user.bookmarked::before {
-  content: '●' !important;
-  color: #fbbf24 !important;
-  opacity: 1 !important;
-}
-
-/* 展开或固定时，用户消息图标左移，显示星星 */
-#ai-toc-container:hover .ai-toc-item.user::before,
-#ai-toc-container.pinned .ai-toc-item.user::before {
-  content: '☆' !important; /* 空心星 */
-  left: 8px !important; /* 对齐左边 padding */
-  font-size: 16px !important;
-  opacity: 0.4 !important;
-}
-
-/* 展开或固定时，已收藏状态 - 黄色实心星 (提高优先级，放在最后) */
-#ai-toc-container:hover .ai-toc-item.user.bookmarked::before,
-#ai-toc-container.pinned .ai-toc-item.user.bookmarked::before {
-  content: '★' !important; /* 实心星 */
-  color: #fbbf24 !important; /* 黄色 */
-  opacity: 1 !important;
-  left: 8px !important;
-  font-size: 16px !important;
-}
-
-/* 鼠标悬停在左侧收藏区域时，图标高亮（只对用户消息） */
-.ai-toc-item.user:hover::before {
-  opacity: 0.8 !important;
-}
-
-.ai-toc-item.user.bookmarked:hover::before {
-  opacity: 1 !important;
-}
-
-/* 导出和固定按钮 */
-.ai-toc-export,
-.ai-toc-pin {
-  cursor: pointer !important;
-  opacity: 0.7 !important;
-  margin-left: 12px !important;
-  font-size: 14px !important;
-  display: flex !important;
-  align-items: center !important;
   flex-shrink: 0 !important;
+  box-sizing: border-box !important;
 }
 
-.ai-toc-export:hover,
-.ai-toc-pin:hover {
-  opacity: 1 !important;
-  color: #fff !important;
+#ai-toc-container.pinned .ai-toc-header {
+  display: flex !important;
 }
 
-.ai-toc-pin.active {
-  opacity: 1 !important;
-  color: #8ab4f8 !important;
-  transform: rotate(45deg) !important;
-  transition: transform 0.2s !important;
+.ai-toc-title-group {
+  display: flex !important;
+  align-items: baseline !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+}
+
+.ai-toc-title {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: var(--toc-text-muted) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.6px !important;
+  line-height: 1 !important;
+}
+
+.ai-toc-count {
+  display: inline !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+  color: var(--toc-text-muted) !important;
+  opacity: 0.72 !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  font-variant-numeric: tabular-nums !important;
+  line-height: 1 !important;
 }
 
 .ai-toc-controls {
   display: flex !important;
   align-items: center !important;
+  gap: 2px !important;
+}
+
+.ai-toc-icon-btn {
+  all: initial !important;
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--toc-text-muted) !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background-color 0.15s ease, color 0.15s ease !important;
+}
+
+.ai-toc-icon-btn:hover {
+  background-color: var(--toc-hover-bg) !important;
+  color: var(--toc-text) !important;
+}
+
+.ai-toc-filter.active {
+  color: var(--toc-bookmark) !important;
+  background-color: var(--toc-hover-bg) !important;
+}
+
+.ai-toc-filter.active svg {
+  fill: currentColor !important;
+}
+
+/* ==================== 列表容器 ==================== */
+#ai-toc-list {
+  all: initial !important;
+  display: block !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  max-height: inherit !important;
+  scrollbar-width: none !important;
+  overscroll-behavior: contain !important;
+  background: transparent !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+}
+
+#ai-toc-list::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list {
+  scrollbar-width: thin !important;
+  scrollbar-color: transparent transparent !important;
+  padding-right: 2px !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list:hover {
+  scrollbar-color: var(--toc-scrollbar) transparent !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list::-webkit-scrollbar {
+  width: 5px !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list::-webkit-scrollbar-thumb {
+  background: transparent !important;
+  border-radius: 999px !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list:hover::-webkit-scrollbar-thumb {
+  background: var(--toc-scrollbar) !important;
+}
+
+#ai-toc-container.pinned #ai-toc-list:hover::-webkit-scrollbar-thumb:hover {
+  background: var(--toc-scrollbar-hover) !important;
+}
+
+/* 收藏筛选空态 */
+.ai-toc-empty {
+  display: none !important;
+  padding: 20px 12px !important;
+  text-align: center !important;
+  font-size: 12.5px !important;
+  color: var(--toc-text-muted) !important;
+}
+
+.ai-toc-empty.visible {
+  display: block !important;
+}
+
+/* ==================== 列表项（收起态横条 + 展开态行）==================== */
+.ai-toc-item {
+  all: initial !important;
+  box-sizing: border-box !important;
+  position: relative !important;
+  cursor: pointer !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  font-family: 'Söhne', 'ui-sans-serif', 'system-ui', -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif, 'Helvetica Neue', Arial !important;
+}
+
+.ai-toc-item.filtered-out {
+  display: none !important;
+}
+
+/* ---- 收起态：右对齐波浪缩略横条 ---- */
+#ai-toc-container:not(.pinned) .ai-toc-item {
+  display: block !important;
+  width: 100% !important;
+  height: 12px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item-text,
+#ai-toc-container:not(.pinned) .ai-toc-item-bookmark {
+  display: none !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item.user::before {
+  content: '' !important;
+  position: absolute !important;
+  right: 4px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 8px !important;
+  height: 2px !important;
+  border-radius: 999px !important;
+  background-color: var(--toc-tick) !important;
+  transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1),
+              height 140ms ease,
+              background-color 140ms ease !important;
+}
+
+/* 收起态已收藏：琥珀色稍长横条，一眼可辨 */
+#ai-toc-container:not(.pinned) .ai-toc-item.user.bookmarked::before {
+  width: 12px !important;
+  background-color: var(--toc-bookmark) !important;
+}
+
+/* 收起态当前阅读位置：高对比度亮长条 */
+#ai-toc-container:not(.pinned) .ai-toc-item.user.active::before {
+  width: 18px !important;
+  background-color: var(--toc-tick-active) !important;
+}
+
+/* 既已收藏又是当前阅读位置：保持长条 + 琥珀高亮，不丢失收藏语义 */
+#ai-toc-container:not(.pinned) .ai-toc-item.user.bookmarked.active::before {
+  width: 18px !important;
+  background-color: var(--toc-bookmark) !important;
+}
+
+/* 悬停细条时的鱼眼波浪放大（由 data-wave="0..3" 驱动） */
+#ai-toc-container:not(.pinned) .ai-toc-item.user[data-wave="3"]::before {
+  width: 10px !important;
+  background-color: var(--toc-tick-w3) !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item.user[data-wave="2"]::before {
+  width: 13px !important;
+  background-color: var(--toc-tick-w2) !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item.user[data-wave="1"]::before {
+  width: 17px !important;
+  background-color: var(--toc-tick-w1) !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item.user[data-wave="0"]::before {
+  width: 24px !important;
+  height: 2.5px !important;
+  background-color: var(--toc-tick-focus) !important;
+}
+
+/* 波浪经过时，仍保留当前阅读项的视觉识别和已收藏项的琥珀色 */
+#ai-toc-container:not(.pinned) .ai-toc-item.user.active[data-wave="3"]::before,
+#ai-toc-container:not(.pinned) .ai-toc-item.user.active[data-wave="2"]::before,
+#ai-toc-container:not(.pinned) .ai-toc-item.user.active[data-wave="1"]::before {
+  width: 18px !important;
+  background-color: var(--toc-tick-active) !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item.user.bookmarked[data-wave="3"]::before,
+#ai-toc-container:not(.pinned) .ai-toc-item.user.bookmarked[data-wave="2"]::before,
+#ai-toc-container:not(.pinned) .ai-toc-item.user.bookmarked[data-wave="1"]::before {
+  background-color: var(--toc-bookmark) !important;
+}
+
+#ai-toc-container:not(.pinned) .ai-toc-item.user.bookmarked[data-wave="0"]::before {
+  width: 24px !important;
+  height: 2.5px !important;
+  background-color: var(--toc-bookmark-hover) !important;
+}
+
+/* ---- 展开态面板行 ---- */
+#ai-toc-container.pinned .ai-toc-item {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  padding: 7px 6px 7px 10px !important;
+  margin: 0 0 2px 0 !important;
+  border-radius: 8px !important;
+  transition: background-color 0.14s ease !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item:hover {
+  background-color: var(--toc-hover-bg) !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item.active {
+  background-color: var(--toc-active-bg) !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item-text {
+  all: initial !important;
+  display: block !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  font-family: inherit !important;
+  font-size: 13.5px !important;
+  line-height: 1.45 !important;
+  color: var(--toc-text-secondary) !important;
+  cursor: pointer !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item:hover .ai-toc-item-text,
+#ai-toc-container.pinned .ai-toc-item.active .ai-toc-item-text {
+  color: var(--toc-text) !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item.active .ai-toc-item-text {
+  font-weight: 500 !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item-bookmark {
+  all: initial !important;
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--toc-text-muted) !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  opacity: 0 !important;
+  transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item:hover .ai-toc-item-bookmark {
+  opacity: 0.72 !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item .ai-toc-item-bookmark:hover {
+  opacity: 1 !important;
+  color: var(--toc-text) !important;
+  background-color: var(--toc-hover-bg) !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item.bookmarked .ai-toc-item-bookmark {
+  opacity: 1 !important;
+  color: var(--toc-bookmark) !important;
+}
+
+#ai-toc-container.pinned .ai-toc-item.bookmarked .ai-toc-item-bookmark svg {
+  fill: currentColor !important;
+}
+
+/* ==================== 收起态悬浮预览卡（独立 fixed，位于细条左侧，绝不遮挡细条）==================== */
+.ai-toc-peek {
+  all: initial !important;
+  box-sizing: border-box !important;
+  position: fixed !important;
+  top: 0 !important;
+  right: var(--toc-peek-right, 62px) !important;
+  width: 300px !important;
+  max-width: calc(100vw - 88px) !important;
+  padding: 12px 14px !important;
+  margin: 0 !important;
+  border: 1px solid var(--toc-border) !important;
+  border-radius: 12px !important;
+  background-color: var(--toc-surface) !important;
+  backdrop-filter: blur(14px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(160%) !important;
+  box-shadow: var(--toc-shadow) !important;
+  color: var(--toc-text) !important;
+  font-family: 'Söhne', 'ui-sans-serif', 'system-ui', -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif, 'Helvetica Neue', Arial !important;
+  cursor: pointer !important;
+  z-index: 2147483647 !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transform: translate3d(6px, var(--toc-peek-y, 0px), 0) !important;
+  transition: opacity 120ms ease, visibility 120ms ease !important;
+  will-change: transform, opacity !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.ai-toc-peek.visible {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transform: translate3d(0, var(--toc-peek-y, 0px), 0) !important;
+  transition: opacity 140ms ease, visibility 140ms ease !important;
+}
+
+.ai-toc-peek.visible.gliding {
+  transition: opacity 140ms ease,
+              visibility 140ms ease,
+              transform 130ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* 右侧透明悬停桥：覆盖浮卡与细条之间的 10px 缝隙，鼠标向左移入浮卡时不断触 */
+.ai-toc-peek::after {
+  content: '' !important;
+  position: absolute !important;
+  top: -8px !important;
+  bottom: -8px !important;
+  right: -16px !important;
+  width: 16px !important;
+  background: transparent !important;
+  pointer-events: auto !important;
+}
+
+.ai-toc-peek-header {
+  display: flex !important;
+  align-items: flex-start !important;
+  justify-content: space-between !important;
   gap: 8px !important;
+}
+
+.ai-toc-peek-title {
+  all: initial !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  font-family: inherit !important;
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.45 !important;
+  color: var(--toc-text) !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  word-break: break-word !important;
+  cursor: pointer !important;
+}
+
+.ai-toc-peek-actions {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  margin: -3px -4px 0 0 !important;
+  flex-shrink: 0 !important;
+}
+
+.ai-toc-peek-btn {
+  all: initial !important;
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 26px !important;
+  height: 26px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--toc-text-muted) !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background-color 0.14s ease, color 0.14s ease !important;
+}
+
+.ai-toc-peek-btn:hover {
+  background-color: var(--toc-hover-bg) !important;
+  color: var(--toc-text) !important;
+}
+
+.ai-toc-peek-bookmark.bookmarked {
+  color: var(--toc-bookmark) !important;
+}
+
+.ai-toc-peek-bookmark.bookmarked svg {
+  fill: currentColor !important;
+}
+
+.ai-toc-peek-snippet {
+  all: initial !important;
+  display: none !important;
+  margin-top: 6px !important;
+  font-family: inherit !important;
+  font-size: 12.5px !important;
+  line-height: 1.5 !important;
+  color: var(--toc-text-muted) !important;
+  overflow: hidden !important;
+  word-break: break-word !important;
+  cursor: pointer !important;
+}
+
+.ai-toc-peek-snippet.has-content {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
 }
 
 /* ==================== 导出选择对话框（全部 !important 防宿主页面样式污染）==================== */

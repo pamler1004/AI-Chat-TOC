@@ -51,7 +51,13 @@ const I18N = {
   zh: {
     contents: '目录',
     exportMdTip: '导出为 Markdown',
-    pinTip: '固定',
+    openTip: '展开完整目录',
+    collapseTip: '收起目录',
+    bookmarkTip: '收藏提问',
+    unbookmarkTip: '取消收藏',
+    filterBookmarkedTip: '只看已收藏',
+    filterAllTip: '显示全部',
+    noBookmarks: '还没有收藏的提问',
     noReply: '暂无回复',
     replyWord: '回复',
     dialogTitle: '选择要导出的对话',
@@ -72,7 +78,13 @@ const I18N = {
   en: {
     contents: 'Contents',
     exportMdTip: 'Export as Markdown',
-    pinTip: 'Pin',
+    openTip: 'Open full TOC',
+    collapseTip: 'Collapse TOC',
+    bookmarkTip: 'Bookmark',
+    unbookmarkTip: 'Remove bookmark',
+    filterBookmarkedTip: 'Bookmarked only',
+    filterAllTip: 'Show all',
+    noBookmarks: 'No bookmarked questions yet',
     noReply: 'No reply',
     replyWord: 'Reply',
     dialogTitle: 'Select Conversations to Export',
@@ -103,6 +115,7 @@ function setTocOverlayHidden(hidden) {
   if (!container) return;
 
   if (hidden) {
+    hidePeek(true);
     container.dataset.modalHidden = 'true';
     container.style.setProperty('display', 'none', 'important');
   } else if (container.dataset.modalHidden === 'true') {
@@ -133,6 +146,10 @@ try {
 // 上次渲染的数据签名，用于跳过无变化的 DOM 操作（防 hover 闪烁）
 let lastRenderSignature = '';
 
+// 实时 DOM 元素映射：stableId -> 最新解析到的页面消息元素
+// 每次 parse 都刷新（即使文本 diff 未变），避免宿主框架重建节点或原生 id 变化导致锚点定位错位
+const liveElementMap = new Map();
+
 // ChatGPT 虚拟滚动缓存:曾经见过的 user 消息(即使被移出 DOM 也保留在目录里)
 // ChatGPT 会把视口外的消息从 DOM 完全移除,parseChatGPT 查不到,导致目录缺项
 // 持久化到 sessionStorage:刷新页面后目录立即显示全部历史消息,不用等滚动加载
@@ -154,7 +171,9 @@ try {
 // 会话标识:用 URL pathname 检测会话切换(比 stableId 碰撞检测可靠)
 // 切换会话时清空虚拟滚动缓存,避免旧会话目录混入新会话
 let lastConvKey = '';
+let scannedConvKey = ''; // 已扫描的会话 pathname，持久化到 sessionStorage 避免刷新重复扫描
 try { lastConvKey = sessionStorage.getItem('aiTocChatgptConvKey') || ''; } catch (e) {}
+try { scannedConvKey = sessionStorage.getItem('aiTocChatgptScannedConvKey') || ''; } catch (e) {}
 
 // 初始化
 function init() {
@@ -379,6 +398,65 @@ function detectPlatform() {
   }
 }
 
+// SVG 图标常量
+const BOOKMARK_ICON_SVG = `
+  <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+  </svg>
+`;
+
+const OPEN_PANEL_ICON_SVG = `
+  <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+    <path d="M15 3v18"></path>
+  </svg>
+`;
+
+const COLLAPSE_ICON_SVG = `
+  <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="m9 18 6-6-6-6"></path>
+  </svg>
+`;
+
+const DOWNLOAD_ICON_SVG = `
+  <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+    <polyline points="7 10 12 15 17 10"></polyline>
+    <line x1="12" y1="15" x2="12" y2="3"></line>
+  </svg>
+`;
+
+// 面板内是否只看收藏
+let filterBookmarkedOnly = false;
+
+// 探测宿主页面当前明暗主题（浅色/深色），使目录和浮卡在三平台双主题下都清晰自然
+function detectIsLightTheme() {
+  const candidates = [document.body, document.querySelector('main'), document.documentElement];
+  for (const el of candidates) {
+    if (!el) continue;
+    const bg = getComputedStyle(el).backgroundColor;
+    const m = bg && bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
+    if (!m) continue;
+    const alpha = m[4] !== undefined ? parseFloat(m[4]) : 1;
+    if (alpha < 0.1) continue;
+    const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+    return lum > 150;
+  }
+  const root = document.documentElement;
+  if (root.classList.contains('dark') || root.dataset.theme === 'dark') return false;
+  if (root.classList.contains('light') || root.dataset.theme === 'light') return true;
+  return !window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function syncTheme() {
+  const isLight = detectIsLightTheme();
+  const container = document.getElementById('ai-toc-container');
+  if (container) container.classList.toggle('toc-light', isLight);
+  if (peekEl) peekEl.classList.toggle('toc-light', isLight);
+  const dialog = document.getElementById('ai-toc-export-dialog');
+  if (dialog) dialog.classList.toggle('toc-light', isLight);
+}
+
 // 创建 UI 容器
 function createContainer() {
   if (document.getElementById('ai-toc-container')) return;
@@ -388,68 +466,405 @@ function createContainer() {
 
   const header = document.createElement('div');
   header.className = 'ai-toc-header';
-  // 使用 SVG 图标替换原来的 emoji
-  const downloadIcon = `
-    <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-      <polyline points="7 10 12 15 17 10"></polyline>
-      <line x1="12" y1="15" x2="12" y2="3"></line>
-    </svg>
-  `;
-
-  const pinIcon = `
-    <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <line x1="12" y1="17" x2="12" y2="22"></line>
-      <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path>
-    </svg>
-  `;
-
   header.innerHTML = `
-    <span>${t('contents')}</span>
+    <div class="ai-toc-title-group">
+      <span class="ai-toc-title">${t('contents')}</span>
+      <span class="ai-toc-count">0</span>
+    </div>
     <div class="ai-toc-controls">
-      <span class="ai-toc-export" title="${t('exportMdTip')}">${downloadIcon}</span>
-      <span class="ai-toc-pin" title="${t('pinTip')}">${pinIcon}</span>
+      <button type="button" class="ai-toc-icon-btn ai-toc-filter" title="${t('filterBookmarkedTip')}">${BOOKMARK_ICON_SVG}</button>
+      <button type="button" class="ai-toc-icon-btn ai-toc-export" title="${t('exportMdTip')}">${DOWNLOAD_ICON_SVG}</button>
+      <button type="button" class="ai-toc-icon-btn ai-toc-collapse" title="${t('collapseTip')}">${COLLAPSE_ICON_SVG}</button>
     </div>
   `;
 
-  // 导出功能 - 修改为先显示选择对话框
+  header.querySelector('.ai-toc-filter').onclick = toggleBookmarkFilter;
   header.querySelector('.ai-toc-export').onclick = showExportDialog;
-
-  // 固定功能
-  const pinBtn = header.querySelector('.ai-toc-pin');
-  pinBtn.onclick = () => {
-    container.classList.toggle('pinned');
-    if (container.classList.contains('pinned')) {
-      pinBtn.classList.add('active');
-    } else {
-      pinBtn.classList.remove('active');
-    }
-  };
-
-  /* 已移除最小化功能
-  header.querySelector('.ai-toc-toggle').onclick = () => {
-    const list = container.querySelector('#ai-toc-list');
-    if (list.style.display === 'none') {
-      list.style.display = 'block';
-    } else {
-      list.style.display = 'none';
-    }
-  };
-  */
+  header.querySelector('.ai-toc-collapse').onclick = () => setPanelOpen(false);
 
   const list = document.createElement('div');
   list.id = 'ai-toc-list';
 
+  // 空状态提示（面板内开启「只看收藏」且暂无收藏时显示）
+  const emptyEl = document.createElement('div');
+  emptyEl.className = 'ai-toc-empty';
+  emptyEl.textContent = t('noBookmarks');
+
   container.appendChild(header);
   container.appendChild(list);
+  container.appendChild(emptyEl);
   document.body.appendChild(container);
 
-  // 阻止滚动事件冒泡到页面，避免鼠标在目录上滚动时页面也滚动
-  const preventWheelBubble = (e) => {
-    e.stopPropagation();
-  };
+  // 独立于容器之外的悬浮预览卡（fixed 定位在细条左侧，绝不遮挡细条，支持丝滑纵滑与防裁切）
+  // 展开完整目录的入口收纳在浮卡右上角，收起态细条保持纯粹横条、零多余图标
+  peekEl = document.createElement('div');
+  peekEl.className = 'ai-toc-peek';
+  peekEl.innerHTML = `
+    <div class="ai-toc-peek-header">
+      <div class="ai-toc-peek-title"></div>
+      <div class="ai-toc-peek-actions">
+        <button type="button" class="ai-toc-peek-btn ai-toc-peek-bookmark" title="${t('bookmarkTip')}">${BOOKMARK_ICON_SVG}</button>
+        <button type="button" class="ai-toc-peek-btn ai-toc-peek-open" title="${t('openTip')}">${OPEN_PANEL_ICON_SVG}</button>
+      </div>
+    </div>
+    <div class="ai-toc-peek-snippet"></div>
+  `;
+  document.body.appendChild(peekEl);
 
-  list.addEventListener('wheel', preventWheelBubble, { passive: true });
+  syncTheme();
+
+  // 阻止滚动事件冒泡到页面，避免鼠标在目录上滚动时页面也滚动
+  list.addEventListener('wheel', (e) => {
+    e.stopPropagation();
+  }, { passive: true });
+
+  // 收起态交互：鼠标沿细条纵滑时波浪放大并同步更新左侧浮卡；移入浮卡保持展开
+  container.addEventListener('mousemove', handleRailMove);
+  container.addEventListener('mouseleave', () => scheduleHidePeek(180));
+
+  peekEl.addEventListener('mouseenter', () => {
+    cancelHidePeek();
+  });
+  peekEl.addEventListener('mouseleave', (e) => {
+    if (e.relatedTarget && container.contains(e.relatedTarget)) return;
+    scheduleHidePeek(140);
+  });
+  peekEl.addEventListener('click', handlePeekClick);
+
+  // 细条自身滚动时隐藏浮卡，防止浮卡与滚动后的行错位
+  list.addEventListener('scroll', () => {
+    if (!container.classList.contains('pinned')) hidePeek(true);
+  }, { passive: true });
+
+  // Esc 关面板（导出弹窗打开时让给它）
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('ai-toc-export-dialog')) return;
+    const c = document.getElementById('ai-toc-container');
+    if (c && c.classList.contains('pinned')) setPanelOpen(false);
+  });
+
+  // 监听系统配色切换
+  try {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme);
+  } catch (e) {}
+
+  // 阅读位置跟踪 + ChatGPT 虚拟滚动即时补录
+  let chatgptScrollSyncTimer = null;
+  document.addEventListener('scroll', () => {
+    scheduleActiveUpdate();
+    if (currentPlatform === 'chatgpt' && !window.__tocScanning) {
+      if (chatgptScrollSyncTimer) clearTimeout(chatgptScrollSyncTimer);
+      chatgptScrollSyncTimer = setTimeout(() => {
+        chatgptScrollSyncTimer = null;
+        if (!window.__tocScanning) updateTOC();
+      }, 160);
+    }
+  }, true);
+}
+
+// ==================== 面板开关与收藏筛选 ====================
+function setPanelOpen(open) {
+  const container = document.getElementById('ai-toc-container');
+  if (!container) return;
+  if (open) {
+    hidePeek(true);
+    clearRailWave();
+    container.classList.add('pinned');
+    applyPanelFilter();
+    // 打开面板后把当前阅读项滚入可视区，避免长对话里找不到自己在哪
+    requestAnimationFrame(() => {
+      const active = container.querySelector('#ai-toc-list .ai-toc-item.active');
+      if (active) active.scrollIntoView({ block: 'nearest' });
+    });
+  } else {
+    container.classList.remove('pinned');
+    if (filterBookmarkedOnly) {
+      filterBookmarkedOnly = false;
+      applyPanelFilter();
+    }
+  }
+}
+
+function toggleBookmarkFilter() {
+  filterBookmarkedOnly = !filterBookmarkedOnly;
+  applyPanelFilter();
+}
+
+function applyPanelFilter() {
+  const container = document.getElementById('ai-toc-container');
+  const list = document.getElementById('ai-toc-list');
+  if (!container || !list) return;
+
+  const filterBtn = container.querySelector('.ai-toc-filter');
+  if (filterBtn) {
+    filterBtn.classList.toggle('active', filterBookmarkedOnly);
+    filterBtn.title = filterBookmarkedOnly ? t('filterAllTip') : t('filterBookmarkedTip');
+  }
+
+  let shown = 0;
+  const isPinned = container.classList.contains('pinned');
+  Array.from(list.children).forEach((div) => {
+    const hide = isPinned && filterBookmarkedOnly && !div.classList.contains('bookmarked');
+    div.classList.toggle('filtered-out', hide);
+    if (!hide) shown++;
+  });
+
+  const emptyEl = container.querySelector('.ai-toc-empty');
+  if (emptyEl) {
+    emptyEl.classList.toggle('visible', isPinned && filterBookmarkedOnly && shown === 0);
+  }
+}
+
+// ==================== 收起态：波浪细条 + 左侧悬浮预览卡 ====================
+let peekEl = null;
+let peekRow = null;
+let peekHideTimer = null;
+let lastRailX = 0;
+let lastRailY = 0;
+let aimLockUntil = 0;
+let currentWaveRows = [];
+
+function cancelHidePeek() {
+  if (peekHideTimer) {
+    clearTimeout(peekHideTimer);
+    peekHideTimer = null;
+  }
+}
+
+function scheduleHidePeek(delay = 160) {
+  cancelHidePeek();
+  peekHideTimer = setTimeout(() => {
+    peekHideTimer = null;
+    hidePeek(true);
+  }, delay);
+}
+
+function clearRailWave() {
+  currentWaveRows.forEach((el) => el.removeAttribute('data-wave'));
+  currentWaveRows = [];
+}
+
+function applyRailWave(hoveredRow) {
+  const list = document.getElementById('ai-toc-list');
+  if (!list) return;
+  const children = Array.from(list.children);
+  const idx = children.indexOf(hoveredRow);
+  clearRailWave();
+  if (idx < 0) return;
+
+  const radius = 3;
+  for (let offset = -radius; offset <= radius; offset++) {
+    const target = children[idx + offset];
+    if (!target) continue;
+    target.setAttribute('data-wave', String(Math.abs(offset)));
+    currentWaveRows.push(target);
+  }
+}
+
+function hidePeek(clearWave = false) {
+  cancelHidePeek();
+  if (peekEl) {
+    peekEl.classList.remove('visible', 'gliding');
+  }
+  peekRow = null;
+  aimLockUntil = 0;
+  if (clearWave) clearRailWave();
+}
+
+// 获取某条用户提问对应的预览摘要（优先下一条 AI 回复，其次用户多行正文续行）
+function getReplySnippetForUser(userItem) {
+  const idx = tocItems.findIndex(it => it.stableId === userItem.stableId);
+  if (idx >= 0) {
+    for (let i = idx + 1; i < tocItems.length; i++) {
+      if (tocItems[i].type === 'user') break;
+      if (tocItems[i].type === 'ai') {
+        const snip = tocItems[i].snippet || tocItems[i].text;
+        if (snip) return snip;
+      }
+    }
+  }
+  return userItem.replySnippet || userItem.extraText || '';
+}
+
+function showPeek(row) {
+  const container = document.getElementById('ai-toc-container');
+  if (!peekEl || !container) return;
+  const item = tocItems.find(it => it.stableId === row.dataset.stableId);
+  if (!item) return hidePeek(true);
+
+  const wasVisible = peekEl.classList.contains('visible');
+  peekRow = row;
+
+  const titleEl = peekEl.querySelector('.ai-toc-peek-title');
+  const snippetEl = peekEl.querySelector('.ai-toc-peek-snippet');
+  const bmBtn = peekEl.querySelector('.ai-toc-peek-bookmark');
+
+  if (titleEl) titleEl.textContent = item.text;
+  const snippet = getReplySnippetForUser(item);
+  if (snippetEl) {
+    snippetEl.textContent = snippet;
+    snippetEl.classList.toggle('has-content', !!snippet);
+  }
+
+  const isBm = bookmarkedItems.has(item.stableId);
+  if (bmBtn) {
+    bmBtn.classList.toggle('bookmarked', isBm);
+    bmBtn.title = isBm ? t('unbookmarkTip') : t('bookmarkTip');
+  }
+
+  // 先让浮卡处于可测量状态以获取真实高度，再精确定位在细条左侧并做视口边界防裁切
+  const cr = container.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  const gap = 6;
+  const rightPx = Math.max(12, Math.round(window.innerWidth - cr.left + gap));
+  peekEl.style.setProperty('--toc-peek-right', rightPx + 'px');
+
+  if (!wasVisible) {
+    peekEl.classList.remove('gliding');
+    peekEl.classList.add('visible');
+  }
+
+  const cardH = peekEl.offsetHeight || 64;
+  const rowCenterY = rr.top + rr.height / 2;
+  const margin = 12;
+  const clampedY = Math.round(
+    Math.min(Math.max(margin, rowCenterY - cardH / 2), window.innerHeight - cardH - margin)
+  );
+  peekEl.style.setProperty('--toc-peek-y', clampedY + 'px');
+
+  if (!wasVisible) {
+    // 下一帧启用平滑纵向滑动，避免首次出现时从顶部飞入
+    requestAnimationFrame(() => {
+      if (peekEl && peekEl.classList.contains('visible')) {
+        peekEl.classList.add('gliding');
+      }
+    });
+  }
+}
+
+function handleRailMove(e) {
+  const container = document.getElementById('ai-toc-container');
+  const list = document.getElementById('ai-toc-list');
+  if (!peekEl || !container || !list) return;
+  if (container.classList.contains('pinned')) return;
+
+  const lr = list.getBoundingClientRect();
+  if (e.clientY < lr.top || e.clientY > lr.bottom) {
+    // 鼠标移到顶部展开按钮或列表外空白，不触发单条浮卡
+    return;
+  }
+
+  cancelHidePeek();
+
+  let row = null;
+  for (const el of list.children) {
+    const tr = el.getBoundingClientRect();
+    if (e.clientY >= tr.top && e.clientY <= tr.bottom) {
+      row = el;
+      break;
+    }
+  }
+  if (!row) return;
+
+  const now = performance.now();
+  const dx = e.clientX - lastRailX;
+  const dy = e.clientY - lastRailY;
+  lastRailX = e.clientX;
+  lastRailY = e.clientY;
+
+  // 方向意图保护：当浮卡已显示且鼠标明显向左滑向浮卡准备点击时，短时锁住当前行防斜向误切
+  if (peekEl.classList.contains('visible') && peekRow && row !== peekRow) {
+    if (dx < -2 && Math.abs(dx) > Math.abs(dy) * 0.85) {
+      aimLockUntil = now + 150;
+    }
+    if (now < aimLockUntil) return;
+  }
+
+  if (row !== peekRow || !peekEl.classList.contains('visible')) {
+    applyRailWave(row);
+    showPeek(row);
+  }
+}
+
+function handlePeekClick(e) {
+  if (!peekEl) return;
+
+  const openBtn = e.target.closest('.ai-toc-peek-open');
+  if (openBtn) {
+    e.stopPropagation();
+    setPanelOpen(true);
+    return;
+  }
+
+  if (!peekRow) return;
+  const item = tocItems.find(it => it.stableId === peekRow.dataset.stableId);
+  if (!item) return;
+
+  const bmBtn = e.target.closest('.ai-toc-peek-bookmark');
+  if (bmBtn) {
+    e.stopPropagation();
+    toggleBookmark(item.stableId, peekRow);
+    const isBm = bookmarkedItems.has(item.stableId);
+    bmBtn.classList.toggle('bookmarked', isBm);
+    bmBtn.title = isBm ? t('unbookmarkTip') : t('bookmarkTip');
+    return;
+  }
+
+  jumpToItem(item, peekRow);
+}
+
+// ==================== 阅读位置跟踪（收起态高亮横条 + 面板当前项）====================
+// 判定：最后一条「顶部已越过视口 40% 线」的提问 = 当前读到的那条；若全部在下方则回退到首条可见提问。
+let activeUpdatePending = false;
+let manualActiveLockUntil = 0;
+
+function scheduleActiveUpdate() {
+  if (activeUpdatePending) return;
+  activeUpdatePending = true;
+  requestAnimationFrame(() => {
+    activeUpdatePending = false;
+    updateActiveItem();
+  });
+}
+
+function updateActiveItem() {
+  if (performance.now() < manualActiveLockUntil) return;
+  const list = document.getElementById('ai-toc-list');
+  if (!list || !list.children.length) return;
+
+  const idToItem = new Map();
+  tocItems.forEach(it => { if (it.type === 'user') idToItem.set(it.stableId, it); });
+
+  const threshold = window.innerHeight * 0.4;
+  let currentStableId = null;
+  let firstVisibleId = null;
+  for (const div of list.children) {
+    const item = idToItem.get(div.dataset.stableId);
+    const target = item ? getScrollAnchorElement(resolveTargetElement(item)) : null;
+    if (!target) continue;
+    const top = target.getBoundingClientRect().top;
+    if (!firstVisibleId) firstVisibleId = div.dataset.stableId;
+    if (top <= threshold) {
+      currentStableId = div.dataset.stableId;
+    }
+  }
+  const activeId = currentStableId || firstVisibleId;
+  for (const div of list.children) {
+    div.classList.toggle('active', div.dataset.stableId === activeId);
+  }
+}
+
+// 提取单行干净预览摘要（用于悬浮预览卡）
+function extractPreviewSnippet(rawText, maxLen = 150) {
+  if (!rawText) return '';
+  const cleaned = cleanChatText(rawText)
+    .replace(/```[\s\S]*?```/g, ' [code] ')
+    .replace(/[#>*`_~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen).trimEnd() + '…' : cleaned;
 }
 
 // 开始监听 DOM 变化
@@ -512,6 +927,7 @@ function updateTOC() {
       parseClaude();
     }
     renderTOC();
+    syncTheme();
     hideOfficialToc(); // 隐藏 ChatGPT 官方长对话目录（CSS 未命中时的 JS 兜底）
   } catch (e) {
     console.error('[AI Chat TOC] updateTOC failed:', e);
@@ -531,52 +947,127 @@ function hideOfficialToc() {
   });
 }
 
-// 新版 ChatGPT 滚动容器不再固定是 main：匿名新版整页滚动，登录态 app-shell 是内层 div。
-// 从消息容器向上找第一个真正可滚动的元素，找不到再回退页面滚动
-// 注意锚点必须按优先级单独取：复合选择器按文档序返回，main 在消息单元之前会拿错
+// 新版 ChatGPT 滚动容器不再固定是 main：匿名新版整页滚动，登录态 app-shell 是 .thread-scroll-container。
+// 优先精确命中 .thread-scroll-container，否则从消息容器向上找覆盖会话的可滚动祖先
 function getChatGPTScrollEl() {
-  const anchor = document.querySelector('[data-content-search-unit-key]')
+  const direct = document.querySelector('.thread-scroll-container');
+  if (direct && direct.scrollHeight > direct.clientHeight + 4) return direct;
+
+  const anchor = document.querySelector('[data-virtualized-turn]')
+    || document.querySelector('[data-content-search-unit-key]')
     || document.querySelector('[data-conversation-transcript]')
     || document.querySelector('main');
-  let el = anchor;
+  let el = anchor ? anchor.parentElement : null;
   while (el && el !== document.documentElement) {
     const oy = getComputedStyle(el).overflowY;
-    if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 4) return el;
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+        el.scrollHeight > el.clientHeight + 8 && el.clientHeight >= 160) {
+      return el;
+    }
     el = el.parentElement;
   }
   return document.scrollingElement || document.documentElement;
 }
 
-// 进入对话时全程扫描：把虚拟滚动移出视口的消息缓存进目录
-// 解决「打开对话默认在底部，早期消息从没进过 DOM → 目录缺项，必须手动滚才能补」
-// 策略：程序化从当前位滚到顶，沿途 parseChatGPT 缓存；连续 3 步无新增 user 即停，再回原位
-let scannedConvKey = ''; // 已扫描的会话 pathname，避免重复扫描
+// 读取 ChatGPT 虚拟列表（[data-virtualized-turn]）上方的占位高度（margin-top > 0 说明上方还有未挂载的早期对话）
+function getChatGPTVirtualMarginTop() {
+  const firstTurn = document.querySelector('[data-virtualized-turn]');
+  if (!firstTurn || !firstTurn.parentElement) return 0;
+  const mt = parseFloat(firstTurn.parentElement.style.marginTop || '0');
+  return Number.isFinite(mt) ? mt : 0;
+}
+
+// 判断当前 ChatGPT 页面上方是否存在未挂载的早期对话，决定是否需要自动扫描补全目录
+// 短对话（≤5 轮，无上方虚拟占位且无需向上滚）返回 false，避免开屏无意义抖动
+function hasChatGPTUnmountedAbove(scrollEl) {
+  if (!scrollEl) return false;
+  const hasVirtualized = !!document.querySelector('[data-virtualized-turn]');
+  if (hasVirtualized) {
+    return getChatGPTVirtualMarginTop() > 2 ||
+      scrollEl.scrollTop > 40 ||
+      !!document.querySelector('[data-virtualized-turns-above="true"]');
+  }
+  return scrollEl.scrollHeight > scrollEl.clientHeight + 40;
+}
+
+// 进入长对话时自动扫描：沿 ChatGPT 虚拟滚动向上读取全部早期提问并按时间正序缓存进目录，结束后精确回到原阅读位置
+// 仅在检测到上方存在未挂载消息、且当前会话尚未扫描时执行；用户手动滚动时立刻中止让权
 async function scanWholeConversation() {
   if (currentPlatform !== 'chatgpt') return;
   const convKey = location.pathname;
-  if (scannedConvKey === convKey || window.__tocScanning) return;
+  if (!convKey || scannedConvKey === convKey || window.__tocScanning) return;
   const scrollEl = getChatGPTScrollEl();
-  if (!scrollEl || scrollEl.scrollHeight <= scrollEl.clientHeight) return; // 无滚动条(对话短，无需扫)
-  scannedConvKey = convKey;
+  if (!hasChatGPTUnmountedAbove(scrollEl)) {
+    scannedConvKey = convKey;
+    try { sessionStorage.setItem('aiTocChatgptScannedConvKey', convKey); } catch (e) {}
+    return;
+  }
+
   window.__tocScanning = true;
-  const origTop = scrollEl.scrollTop;
-  const step = Math.max(Math.round(scrollEl.clientHeight * 0.6), 200); // 每步约 0.6 屏，确保虚拟滚动窗口重叠不漏
+  let aborted = false;
+  const onUserInput = (e) => {
+    const container = document.getElementById('ai-toc-container');
+    if (e.target && ((container && container.contains(e.target)) || (peekEl && peekEl.contains(e.target)))) return;
+    aborted = true;
+  };
+  window.addEventListener('wheel', onUserInput, true);
+  window.addEventListener('touchstart', onUserInput, true);
+  window.addEventListener('pointerdown', onUserInput, true);
+
+  // 记录距底部的像素距离：ChatGPT 向上翻页时会动态撑大 scrollHeight，用距底距离可 100% 回到原阅读像素
+  const origDistFromBottom = scrollEl.scrollHeight - scrollEl.scrollTop;
+  const step = Math.max(Math.round(scrollEl.clientHeight * 0.65), 320);
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  let top = scrollEl.scrollTop, lastCount = knownUserOrder.length, stableSteps = 0;
+  let lastCount = knownUserOrder.length;
+  let lastScrollHeight = scrollEl.scrollHeight;
+  let atTopStable = 0;
+
   try {
-    while (top > 0) {
-      top = Math.max(0, top - step);
-      scrollEl.scrollTo({ top, behavior: 'auto' });
-      await wait(130); // 等 ChatGPT 虚拟滚动把新视口消息挂进 DOM
+    for (let iter = 0; iter < 80 && !aborted; iter++) {
+      const wasNearTop = scrollEl.scrollTop <= 4;
+      const nextTop = Math.max(0, scrollEl.scrollTop - step);
+      if (typeof scrollEl.scrollTo === 'function') {
+        scrollEl.scrollTo({ top: nextTop, behavior: 'instant' });
+      } else {
+        scrollEl.scrollTop = nextTop;
+      }
+      // 触顶时给 ChatGPT 足够时间异步前插更早的历史批次；普通翻屏用短等待保持快速
+      await wait(wasNearTop || nextTop <= 4 ? 480 : 170);
+      if (aborted) break;
       parseChatGPT();
+      renderTOC();
+
       const count = knownUserOrder.length;
-      if (count === lastCount) { if (++stableSteps >= 3) break; } else { stableSteps = 0; } // 连续 3 步无新增→到顶/扫完
+      const curScrollHeight = scrollEl.scrollHeight;
+      const atRealTop = scrollEl.scrollTop <= 2 && getChatGPTVirtualMarginTop() <= 2;
+      if (atRealTop && count === lastCount && curScrollHeight === lastScrollHeight) {
+        if (++atTopStable >= 2) break;
+      } else {
+        atTopStable = 0;
+      }
       lastCount = count;
+      lastScrollHeight = curScrollHeight;
     }
-    scrollEl.scrollTo({ top: origTop, behavior: 'auto' }); // 回原位
-    await wait(130);
-    parseChatGPT();
+
+    if (!aborted) {
+      const restoreTop = Math.max(0, scrollEl.scrollHeight - origDistFromBottom);
+      if (typeof scrollEl.scrollTo === 'function') {
+        scrollEl.scrollTo({ top: restoreTop, behavior: 'instant' });
+      } else {
+        scrollEl.scrollTop = restoreTop;
+      }
+      await wait(180);
+      parseChatGPT();
+      renderTOC();
+      updateActiveItem();
+      scannedConvKey = convKey;
+      try { sessionStorage.setItem('aiTocChatgptScannedConvKey', convKey); } catch (e) {}
+    }
   } catch (e) { /* 扫描失败不阻塞主功能 */ }
+
+  window.removeEventListener('wheel', onUserInput, true);
+  window.removeEventListener('touchstart', onUserInput, true);
+  window.removeEventListener('pointerdown', onUserInput, true);
   window.__tocScanning = false;
 }
 
@@ -594,8 +1085,119 @@ function getChatMsgRole(el) {
   return null;
 }
 
+// 布局无关的 DOM 文本提取：用纯节点遍历还原换行（不依赖 innerText 的 CSS 布局计算）
+// 修复 ChatGPT content-visibility:auto 下，未渲染元素 innerText 丢失 <br>/<p> 换行导致
+// 滚动前后标题与 stableId 突变、目录产生幽灵重复项并错位跳转的问题
+const TOC_BLOCK_TAGS = new Set([
+  'P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'PRE', 'BLOCKQUOTE', 'TR', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER'
+]);
+const TOC_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'BUTTON']);
+
+function extractDomTextWithBreaks(root) {
+  if (!root) return '';
+  let out = '';
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += node.nodeValue || '';
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName;
+    if (TOC_SKIP_TAGS.has(tag)) return;
+    if (tag === 'BR') {
+      out += '\n';
+      return;
+    }
+    const isBlock = TOC_BLOCK_TAGS.has(tag);
+    if (isBlock && out.length > 0 && !out.endsWith('\n')) out += '\n';
+    for (let c = node.firstChild; c; c = c.nextSibling) {
+      walk(c);
+    }
+    if (isBlock && out.length > 0 && !out.endsWith('\n')) out += '\n';
+  };
+  walk(root);
+  return out;
+}
+
+// 将当前 DOM 窗口里连续正序的提问列表，按真实时间顺序归并进 knownUserOrder（不倒序、不重复、不丢失）
+function mergeChatGPTUserWindow(domUsers) {
+  if (!domUsers.length) return;
+  const domIds = domUsers.map(u => u.stableId);
+
+  if (knownUserOrder.length === 0) {
+    knownUserOrder = [...domIds];
+    return;
+  }
+
+  // 找当前窗口与 knownUserOrder 的重叠锚点 [(domIdx, knownIdx), ...]
+  const anchors = [];
+  domIds.forEach((sid, di) => {
+    const ki = knownUserOrder.indexOf(sid);
+    if (ki >= 0) anchors.push({ di, ki });
+  });
+
+  if (anchors.length === 0) {
+    // 大跨度拖滚动条跳过了一段：按 distFromBottom 降序（距底越远 = 越早）找准确插入点
+    const firstDist = domUsers[0].distFromBottom;
+    let insertAt = knownUserOrder.length;
+    if (typeof firstDist === 'number') {
+      for (let i = 0; i < knownUserOrder.length; i++) {
+        const cached = knownUserMap.get(knownUserOrder[i]);
+        if (cached && typeof cached.distFromBottom === 'number' && firstDist > cached.distFromBottom) {
+          insertAt = i;
+          break;
+        }
+      }
+    }
+    const fresh = domIds.filter(sid => !knownUserOrder.includes(sid));
+    knownUserOrder.splice(insertAt, 0, ...fresh);
+    return;
+  }
+
+  // 1) 第一个重叠锚点之前的新项 -> 插到该锚点紧前方（向上翻页发现的更早提问）
+  const firstAnchor = anchors[0];
+  const beforeIds = domIds.slice(0, firstAnchor.di).filter(sid => !knownUserOrder.includes(sid));
+  if (beforeIds.length) {
+    knownUserOrder.splice(firstAnchor.ki, 0, ...beforeIds);
+  }
+
+  // 2) 相邻锚点之间新冒出的项 -> 插到后一个锚点前方
+  for (let a = 0; a < anchors.length - 1; a++) {
+    const betweenIds = domIds.slice(anchors[a].di + 1, anchors[a + 1].di)
+      .filter(sid => !knownUserOrder.includes(sid));
+    if (betweenIds.length) {
+      const nextKi = knownUserOrder.indexOf(domIds[anchors[a + 1].di]);
+      if (nextKi >= 0) knownUserOrder.splice(nextKi, 0, ...betweenIds);
+    }
+  }
+
+  // 3) 最后一个重叠锚点之后的新项 -> 插到该锚点紧后方（向下翻页或新发消息）
+  const lastAnchor = anchors[anchors.length - 1];
+  const afterIds = domIds.slice(lastAnchor.di + 1).filter(sid => !knownUserOrder.includes(sid));
+  if (afterIds.length) {
+    const lastKi = knownUserOrder.indexOf(domIds[lastAnchor.di]);
+    if (lastKi >= 0) knownUserOrder.splice(lastKi + 1, 0, ...afterIds);
+  }
+}
+
 // 解析 ChatGPT 页面
 function parseChatGPT() {
+  // 会话切换检测(主):URL pathname 变化即视为切换会话,立即清空所有虚拟滚动与节点缓存
+  const convKey = location.pathname;
+  if (lastConvKey && convKey !== lastConvKey) {
+    knownUserMap.clear();
+    knownUserOrder = [];
+    liveElementMap.clear();
+    scannedConvKey = '';
+    try {
+      sessionStorage.removeItem('aiTocChatgptCache');
+      sessionStorage.removeItem('aiTocChatgptScannedConvKey');
+    } catch (e) {}
+  }
+  lastConvKey = convKey;
+  try { sessionStorage.setItem('aiTocChatgptConvKey', convKey); } catch (e) {}
+
   const userSelector = CONFIG.selectors.chatgpt.userMessage;
   // AI 回复选择器 - 查找 assistant 角色的消息（三代 DOM 多级回退，单元容器由 getChatMsgRole 分类）
   const aiSelector = '[data-message-author-role="assistant"], [data-conversation-transcript] li[data-message-role="assistant"], [data-content-search-unit-key]';
@@ -604,8 +1206,17 @@ function parseChatGPT() {
   const allElements = document.querySelectorAll(`${userSelector}, ${aiSelector}`);
 
   const newItems = [];
+  const scrollEl = getChatGPTScrollEl();
+  const scrollH = scrollEl ? scrollEl.scrollHeight : 0;
+  const scrollT = scrollEl ? scrollEl.scrollTop : 0;
 
-  // 跟踪相同文本出现的次数，用于解决哈希冲突
+  // 建立 turnKey -> 已有 stableId 索引，避免虚拟滚动窗口中同文案提问（如多条「嗯」）撞 ID 或重复
+  const turnKeyToStableId = new Map();
+  knownUserMap.forEach((cached, sid) => {
+    if (cached && cached.turnKey) turnKeyToStableId.set(cached.turnKey, sid);
+  });
+
+  // 跟踪相同文本出现的次数，用于无 turnKey 的旧版 DOM 解决哈希冲突
   const textCount = new Map();
 
   // 先过滤掉嵌套元素，只保留顶层元素
@@ -625,7 +1236,7 @@ function parseChatGPT() {
     }
   });
 
-  topLevelElements.forEach((el, index) => {
+  topLevelElements.forEach((el) => {
     const role = getChatMsgRole(el);
     const isUser = role === 'user';
     const isAi = role === 'assistant';
@@ -633,83 +1244,98 @@ function parseChatGPT() {
     if (!isUser && !isAi) return;
 
     // 尝试获取文本内容
-    // 新版 DOM 优先从精确文本容器取：消息容器 innerText 会混入「你说：/ChatGPT 说：」归属标签
+    // 新版 DOM 优先从精确文本容器取，且用布局无关的 DOM 遍历提取换行：
+    // content-visibility:auto 下直接读 innerText 会在视口外丢失 <br>/<p> 换行，滚动入视口后文本突变导致 stableId 错位
     const textSource = el.querySelector('[data-user-message-copy], [data-user-message-bubble], [data-assistant-markdown-root]');
-    const textDiv = (textSource && textSource.innerText) || el.innerText || el.textContent;
+    const textDiv = extractDomTextWithBreaks(textSource || el);
     let text = textDiv.trim();
     // 统一只取第一行作为标题；跳过单独成行的归属标签行（新版 DOM 兜底）
     const lines = text.split('\n').map(l => l.trim()).filter(
       l => l && !/^(你说|You said|ChatGPT 说|ChatGPT said)[：:]?\s*$/i.test(l)
     );
     text = lines[0] || '';
+    if (!text) return;
 
-    // 生成唯一 ID：哈希 + 出现次数后缀（解决相同内容冲突）
+    const unitKey = el.getAttribute('data-content-search-unit-key') || '';
+    const turnKey = el.closest('[data-turn-key]')?.getAttribute('data-turn-key')
+      || (unitKey ? unitKey.split(':')[0] : '');
+
+    // 生成稳定唯一 ID：优先复用同一 turnKey 已分配的 stableId；不同 turnKey 若撞文案哈希则追加短 turnKey 后缀
     const hash = hashCode(text);
-    const count = textCount.get(hash) || 0;
-    textCount.set(hash, count + 1);
-    const stableId = `ai-toc-msg-${isUser ? 'user' : 'ai'}-${hash}${count > 0 ? `-${count + 1}` : ''}`;
+    let stableId = '';
+    if (isUser && turnKey && turnKeyToStableId.has(turnKey)) {
+      stableId = turnKeyToStableId.get(turnKey);
+    } else {
+      const count = textCount.get(hash) || 0;
+      textCount.set(hash, count + 1);
+      stableId = `ai-toc-msg-${isUser ? 'user' : 'ai'}-${hash}${count > 0 ? `-${count + 1}` : ''}`;
+      if (isUser && turnKey) {
+        const existing = knownUserMap.get(stableId);
+        if (existing && existing.turnKey && existing.turnKey !== turnKey) {
+          stableId = `ai-toc-msg-user-${hash}-${turnKey.slice(0, 6)}`;
+        }
+        turnKeyToStableId.set(turnKey, stableId);
+      }
+    }
+
     if (!el.id) {
       el.id = stableId;
     }
+    el.dataset.aiTocSid = stableId;
+    liveElementMap.set(stableId, el);
 
-    if (text) {
-      const newItem = {
-        id: el.id,
-        stableId: stableId,
-        text: text,
-        type: isUser ? 'user' : 'ai',
-      };
-      // 保留收藏状态 - 只对用户消息有效
-      if (isUser && bookmarkedItems.has(stableId)) {
+    const newItem = {
+      id: el.id,
+      stableId: stableId,
+      unitKey: unitKey,
+      turnKey: turnKey,
+      text: text,
+      type: isUser ? 'user' : 'ai',
+    };
+    if (isUser) {
+      const anchorEl = el.querySelector('[data-user-message-bubble], [data-user-message-copy]') || el;
+      const topInViewport = anchorEl.getBoundingClientRect().top;
+      if (scrollH > 0) {
+        newItem.distFromBottom = Math.round(scrollH - (scrollT + topInViewport));
+      }
+      if (lines.length > 1) {
+        newItem.extraText = extractPreviewSnippet(lines.slice(1).join(' '), 140);
+      }
+      if (bookmarkedItems.has(stableId)) {
         newItem.bookmarked = true;
       }
-      newItems.push(newItem);
+    } else if (isAi) {
+      newItem.snippet = extractPreviewSnippet(lines.join(' '), 160);
     }
+    newItems.push(newItem);
   });
 
-  // 会话切换检测(主):URL pathname 变化即视为切换会话,清空缓存
-  // 比 stableId 碰撞检测可靠:避免新会话首条消息文本与旧会话相同(如"你好""继续")时漏判、旧会话目录混入
-  const convKey = location.pathname;
-  if (lastConvKey && convKey !== lastConvKey) {
-    knownUserMap.clear();
-    knownUserOrder = [];
-    try { sessionStorage.removeItem('aiTocChatgptCache'); } catch (e) {}
-  }
-  lastConvKey = convKey;
-  try { sessionStorage.setItem('aiTocChatgptConvKey', convKey); } catch (e) {}
-
-  // 进入新对话：延迟全程扫描一次，把虚拟滚动外的早期消息缓存进目录(每个会话只扫一次)
-  // 登录态 app-shell 新版(消息单元 data-content-search-unit-key)全量挂载视口外消息
-  // (content-visibility 式跳过渲染,元素仍在 DOM),扫描扫不出新东西,只有开屏滚动抖动 → 跳过。
-  // 匿名新版实测仍会把视口外消息移出 DOM(6 轮只剩 4 轮在 DOM),保留扫描。
-  const isAppShellDom = !!document.querySelector('[data-content-search-unit-key]');
-  if (convKey && !isAppShellDom && scannedConvKey !== convKey && !window.__tocScanning && !window.__tocScanScheduled) {
-    window.__tocScanScheduled = true;
-    setTimeout(() => { window.__tocScanScheduled = false; scanWholeConversation(); }, 800);
-  }
-
-  // 虚拟滚动缓存:更新已见的 user 消息(ChatGPT 会把视口外的 user 消息移出 DOM)
-  const currentUserIds = new Set();
-  newItems.forEach(it => {
+  // 收集当前 DOM 窗口里的用户提问，并把紧跟其后的 AI 摘要挂到对应用户提问上
+  const domUsers = [];
+  const liveAiAfterUser = new Map(); // userStableId -> [aiItem, ...]
+  let currentUserSid = null;
+  newItems.forEach((it) => {
     if (it.type === 'user') {
-      currentUserIds.add(it.stableId);
-      if (!knownUserMap.has(it.stableId)) knownUserOrder.push(it.stableId);
-      knownUserMap.set(it.stableId, { ...it });
+      currentUserSid = it.stableId;
+      domUsers.push(it);
+      liveAiAfterUser.set(currentUserSid, []);
+    } else if (it.type === 'ai' && currentUserSid) {
+      liveAiAfterUser.get(currentUserSid).push(it);
     }
   });
 
-  // 会话切换检测:newItems 的 user 项全部不在缓存(且缓存非空),视为切换会话,清空缓存
-  const userInNew = newItems.filter(it => it.type === 'user');
-  if (knownUserMap.size > 0 && userInNew.length > 0 &&
-      userInNew.every(it => !knownUserMap.has(it.stableId))) {
-    knownUserMap.clear();
-    knownUserOrder = [];
-    try { sessionStorage.removeItem('aiTocChatgptCache'); } catch (e) {}
-    userInNew.forEach(it => {
-      knownUserMap.set(it.stableId, { ...it });
-      knownUserOrder.push(it.stableId);
-    });
-  }
+  // 先更新每条已见提问的元数据与 AI 摘要，再按真实时间顺位归并进 knownUserOrder
+  domUsers.forEach((it) => {
+    const aiList = liveAiAfterUser.get(it.stableId) || [];
+    const nextAi = aiList[0] || null;
+    const prevCached = knownUserMap.get(it.stableId);
+    const replySnippet = (nextAi && (nextAi.snippet || nextAi.text))
+      || (prevCached && prevCached.replySnippet)
+      || '';
+    if (replySnippet) it.replySnippet = replySnippet;
+    knownUserMap.set(it.stableId, { ...prevCached, ...it });
+  });
+  mergeChatGPTUserWindow(domUsers);
 
   // 同步缓存到 sessionStorage(刷新后可恢复,目录立即显示全部历史消息)
   try {
@@ -718,12 +1344,28 @@ function parseChatGPT() {
     ));
   } catch (e) { /* 存储失败(空间不足等),忽略 */ }
 
-  // 合并:缓存的 user(不在 newItems 的)+ newItems(DOM 里的,含 ai)
-  const retainedUser = knownUserOrder
-    .filter(sid => !currentUserIds.has(sid))
-    .map(sid => knownUserMap.get(sid))
-    .filter(Boolean);
-  const mergedItems = [...retainedUser, ...newItems];
+  // 检测是否需要自动扫描上方未挂载的虚拟滚动消息（短对话自动跳过，长虚拟对话仅扫一次）
+  if (convKey && scannedConvKey !== convKey && !window.__tocScanning && !window.__tocScanScheduled) {
+    if (hasChatGPTUnmountedAbove(scrollEl)) {
+      window.__tocScanScheduled = true;
+      setTimeout(() => { window.__tocScanScheduled = false; scanWholeConversation(); }, 700);
+    } else if (domUsers.length > 0) {
+      scannedConvKey = convKey;
+      try { sessionStorage.setItem('aiTocChatgptScannedConvKey', convKey); } catch (e) {}
+    }
+  }
+
+  // 按严格时间正序组装完整目录（已卸载消息保留在原位不消失，已挂载消息携带实时 AI 回复供预览与导出）
+  const mergedItems = [];
+  knownUserOrder.forEach((sid) => {
+    const u = knownUserMap.get(sid);
+    if (!u) return;
+    mergedItems.push(u);
+    const aiList = liveAiAfterUser.get(sid);
+    if (aiList && aiList.length) {
+      mergedItems.push(...aiList);
+    }
+  });
 
   // Diff 检查
   if (tocItems.length === mergedItems.length &&
@@ -807,6 +1449,8 @@ function parseGemini() {
     if (!el.id) {
       el.id = stableId;
     }
+    el.dataset.aiTocSid = stableId;
+    liveElementMap.set(stableId, el);
 
     if (text) {
       const newItem = {
@@ -815,6 +1459,11 @@ function parseGemini() {
         text: text,
         type: isUser ? 'user' : 'ai',
       };
+      if (isUser && lines.length > 1) {
+        newItem.extraText = extractPreviewSnippet(lines.slice(1).join(' '), 140);
+      } else if (isAi) {
+        newItem.snippet = extractPreviewSnippet(textDiv, 160);
+      }
       // 保留收藏状态 - 只对用户消息有效
       if (isUser && bookmarkedItems.has(stableId)) {
         newItem.bookmarked = true;
@@ -883,7 +1532,8 @@ function parseClaude() {
         allElements.push({
           el: userMsg,
           type: 'user',
-          text: userText
+          text: userText,
+          extraText: lines.length > 1 ? extractPreviewSnippet(lines.slice(1).join(' '), 140) : ''
         });
       }
     }
@@ -928,7 +1578,8 @@ function parseClaude() {
           allElements.push({
             el: firstParagraph,
             type: 'ai',
-            text: displayText
+            text: displayText,
+            snippet: extractPreviewSnippet(aiText, 160)
           });
         }
       }
@@ -938,12 +1589,18 @@ function parseClaude() {
   // console.log('[Claude] Final elements:', allElements.length, 'User:', allElements.filter(e => e.type === 'user').length, 'AI:', allElements.filter(e => e.type === 'ai').length);
 
   const newItems = [];
-  allElements.forEach(({ el, type, text }) => {
-    // 生成唯一 ID
-    const stableId = `ai-toc-msg-claude-${type}-${hashCode(text)}`;
+  const finalTextCount = new Map();
+  allElements.forEach(({ el, type, text, snippet, extraText }) => {
+    // 生成唯一 ID（含同文本计数后缀，避免相同提问撞 ID）
+    const hash = hashCode(text);
+    const count = finalTextCount.get(hash) || 0;
+    finalTextCount.set(hash, count + 1);
+    const stableId = `ai-toc-msg-claude-${type}-${hash}${count > 0 ? `-${count + 1}` : ''}`;
     if (!el.id) {
       el.id = stableId;
     }
+    el.dataset.aiTocSid = stableId;
+    liveElementMap.set(stableId, el);
 
     if (text) {
       const newItem = {
@@ -952,6 +1609,8 @@ function parseClaude() {
         text: text,
         type: type,
       };
+      if (extraText) newItem.extraText = extraText;
+      if (snippet) newItem.snippet = snippet;
       // 保留收藏状态 - 只对用户消息有效
       if (type === 'user' && bookmarkedItems.has(stableId)) {
         newItem.bookmarked = true;
@@ -1495,8 +2154,7 @@ function renderTOC() {
       container.classList.add('hidden');
       // 同时清掉 pinned 状态：固定不持久化，下次符合条件再展示时回到默认收起态
       container.classList.remove('pinned');
-      const pinBtn = container.querySelector('.ai-toc-pin');
-      if (pinBtn) pinBtn.classList.remove('active');
+      hidePeek(true);
     }
     list.innerHTML = ''; // 清空内容
     lastRenderSignature = ''; // 重置签名
@@ -1508,6 +2166,8 @@ function renderTOC() {
   if (container && container.classList.contains('hidden')) {
     container.classList.remove('hidden');
   }
+  const countEl = container && container.querySelector('.ai-toc-count');
+  if (countEl) countEl.textContent = String(visibleItems.length);
 
   // 数据签名：stableId+收藏+文本 完全一致则跳过 DOM 操作。
   // Claude 页面后台 DOM 变化频繁（会触发 observer→updateTOC→本函数），
@@ -1533,115 +2193,474 @@ function renderTOC() {
       div = document.createElement('div');
       div.className = 'ai-toc-item';
       div.dataset.stableId = item.stableId;
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'ai-toc-item-text';
+      const bmBtn = document.createElement('button');
+      bmBtn.type = 'button';
+      bmBtn.className = 'ai-toc-item-bookmark';
+      bmBtn.innerHTML = BOOKMARK_ICON_SVG;
+
+      div.appendChild(textSpan);
+      div.appendChild(bmBtn);
     }
 
     // 根据类型设置不同的类名
     div.classList.remove('user', 'ai');
     div.classList.add(item.type);
 
-    // 更新文本（纯文本，无图标，用 textContent 防 XSS）
+    const textSpan = div.querySelector('.ai-toc-item-text');
+    const bmBtn = div.querySelector('.ai-toc-item-bookmark');
+
+    // 更新文本（纯文本，用 textContent 防 XSS）
     if (div.dataset.tocFp !== item.text) {
-      div.textContent = item.text;
+      if (textSpan) textSpan.textContent = item.text;
       div.dataset.tocFp = item.text;
       div.title = item.text;
     }
 
     // 更新收藏状态
-    div.classList.toggle('bookmarked', bookmarkedItems.has(item.stableId));
+    const isBm = bookmarkedItems.has(item.stableId);
+    div.classList.toggle('bookmarked', isBm);
+    if (bmBtn) {
+      bmBtn.title = isBm ? t('unbookmarkTip') : t('bookmarkTip');
+      bmBtn.onclick = (e) => {
+        e.stopPropagation();
+        toggleBookmark(item.stableId, div);
+      };
+    }
 
-    // 更新点击事件（确保闭包里的 item 是最新的）
-    div.onclick = createClickHandler(item, div);
+    // 更新点击事件（按 stableId 实时查最新 item，避免旧闭包）
+    div.onclick = createClickHandler(item.stableId, div);
 
-    // 按数据顺序重新挂载（已存在的元素 appendChild 会移动它，保持顺序正确）
-    list.appendChild(div);
+    // 按数据顺序挂载：已在正确位置时跳过 DOM 移动，避免触发悬停中断
+    const desiredIndex = visibleItems.indexOf(item);
+    if (list.children[desiredIndex] !== div) {
+      list.insertBefore(div, list.children[desiredIndex] || null);
+    }
   });
 
   // 删除已不存在的项
   existingMap.forEach((div, sid) => {
     if (!seen.has(sid)) div.remove();
   });
+
+  applyPanelFilter();
+  // 列表变了，重算当前读到的那条（高亮横条）
+  scheduleActiveUpdate();
 }
 
 // 切换收藏状态
 function toggleBookmark(stableId, div) {
-  if (bookmarkedItems.has(stableId)) {
-    bookmarkedItems.delete(stableId);
-    div.classList.remove('bookmarked');
-  } else {
+  const willBookmark = !bookmarkedItems.has(stableId);
+  if (willBookmark) {
     bookmarkedItems.add(stableId);
     div.classList.add('bookmarked');
+  } else {
+    bookmarkedItems.delete(stableId);
+    div.classList.remove('bookmarked');
+  }
+  const bmBtn = div.querySelector('.ai-toc-item-bookmark');
+  if (bmBtn) {
+    bmBtn.title = willBookmark ? t('unbookmarkTip') : t('bookmarkTip');
   }
   // 持久化到 localStorage
   localStorage.setItem('bookmarkedItems', JSON.stringify([...bookmarkedItems]));
+  applyPanelFilter();
 }
 
-// 提取点击处理函数，避免闭包陷阱
-function createClickHandler(item, div) {
+// 提取点击处理函数：按 stableId 实时读取最新 item，避免闭包持有旧对象
+// 无论收起态细条还是展开态面板，点击条目本身一律直接跳转；收藏统一由显式书签按钮触发
+function createClickHandler(stableId, div) {
   return (e) => {
-    // 安全包装：点击处理出错时记录而非静默失效
     try {
-      // 计算点击位置相对于 div 左侧的距离
-      const rect = div.getBoundingClientRect();
-      const clickX = e.clientX - rect.left;
-
-      // 只有用户消息才有收藏功能
-      // 点击左侧 32px 区域（覆盖收藏图标区域），只切换收藏，不滚动
-      if (item.type === 'user' && clickX < 32) {
-        toggleBookmark(item.stableId, div);
-        return;
-      }
-
-      // 否则，滚动到对应元素
-      let target = document.getElementById(item.id);
-
-      // 修复 Gemini 等动态页面中元素 ID 丢失或 DOM 重建的问题
-      if (!target || !document.body.contains(target)) {
-        // 尝试强制刷新一次 DOM 解析
-        if (currentPlatform === 'chatgpt') parseChatGPT();
-        else if (currentPlatform === 'gemini') parseGemini();
-        else if (currentPlatform === 'claude') parseClaude();
-
-        // 尝试通过文本内容重新定位元素
-        const newItem = tocItems.find(t => t.text === item.text);
-        if (newItem) {
-          target = document.getElementById(newItem.id);
-        }
-      }
-
-      if (target) {
-        // 使用 block: 'start' 确保滚动到元素顶部（第一行）
-        target.scrollIntoView({ behavior: 'auto', block: 'start' });
-        // 高亮一下
-        highlightActive(div);
-
-        // 修复 Gemini 跳转不稳定：有时候第一次没滚过去，延时再滚一次
-        setTimeout(() => {
-          target.scrollIntoView({ behavior: 'auto', block: 'start' });
-        }, 150);
-      } else if (item.type === 'user') {
-        // 虚拟滚动兜底:元素被 ChatGPT 移出 DOM,按目录顺序估算位置滚动,触发渲染后重试
-        const userItems = tocItems.filter(t => t.type === 'user');
-        const idx = userItems.findIndex(t => t.stableId === item.stableId);
-        if (idx >= 0) {
-          const ratio = userItems.length > 1 ? idx / (userItems.length - 1) : 0;
-          const scrollEl = getChatGPTScrollEl();
-          const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
-          scrollEl.scrollTo({ top: Math.round(maxScroll * ratio), behavior: 'auto' });
-          setTimeout(() => {
-            parseChatGPT();
-            const newItem = tocItems.find(t => t.stableId === item.stableId);
-            const t = newItem && document.getElementById(newItem.id);
-            if (t) {
-              t.scrollIntoView({ behavior: 'auto', block: 'start' });
-              highlightActive(div);
-            }
-          }, 400);
-        }
-      }
+      if (e.target && e.target.closest && e.target.closest('.ai-toc-item-bookmark')) return;
+      const latest = tocItems.find(it => it.stableId === stableId);
+      if (latest) jumpToItem(latest, div);
     } catch (err) {
       console.error('[AI Chat TOC] click handler failed:', err);
     }
   };
+}
+
+// 解析某条目录项对应的实时页面 DOM 元素（优先实时 Map -> unitKey -> turnKey -> data-ai-toc-sid -> id）
+function resolveTargetElement(item) {
+  if (!item) return null;
+  const cached = liveElementMap.get(item.stableId);
+  if (cached && cached.isConnected) return cached;
+
+  if (item.unitKey) {
+    const byUnit = document.querySelector(`[data-content-search-unit-key="${CSS.escape(item.unitKey)}"]`);
+    if (byUnit && byUnit.isConnected) {
+      liveElementMap.set(item.stableId, byUnit);
+      return byUnit;
+    }
+  }
+
+  if (item.turnKey && item.type === 'user') {
+    const turnEl = document.querySelector(`[data-turn-key="${CSS.escape(item.turnKey)}"]`);
+    const userUnit = turnEl && (turnEl.querySelector('[data-content-search-unit-key]:has([data-user-message-bubble])') || turnEl.querySelector('[data-user-message-bubble]'));
+    if (userUnit && userUnit.isConnected) {
+      liveElementMap.set(item.stableId, userUnit);
+      return userUnit;
+    }
+  }
+
+  if (item.stableId) {
+    const byAttr = document.querySelector(`[data-ai-toc-sid="${CSS.escape(item.stableId)}"]`);
+    if (byAttr && byAttr.isConnected) {
+      liveElementMap.set(item.stableId, byAttr);
+      return byAttr;
+    }
+  }
+
+  if (item.id) {
+    const byId = document.getElementById(item.id);
+    if (byId && byId.isConnected) return byId;
+  }
+
+  return null;
+}
+
+// 获取最贴近视觉气泡顶部的滚动锚点元素（避免外层大容器或内层深节点带来上下偏移）
+function getScrollAnchorElement(target) {
+  if (!target) return null;
+  if (currentPlatform === 'chatgpt') {
+    return target.querySelector('[data-user-message-bubble], [data-user-message-copy]') || target;
+  }
+  if (currentPlatform === 'gemini') {
+    return target.closest('.user-query-bubble-with-background, user-query, [class*="user-query-container"]') || target;
+  }
+  return target;
+}
+
+// 从目标元素向上查找真正的会话滚动容器
+// 避免误命中单条消息内部的 overflow-y:auto / overflow-x:auto 折叠气泡：优先选包含全部已挂载提问的滚动容器
+function getScrollContainerFor(el) {
+  const connectedUsers = [];
+  for (const it of tocItems) {
+    if (it.type !== 'user') continue;
+    const node = liveElementMap.get(it.stableId);
+    if (node && node.isConnected) connectedUsers.push(node);
+  }
+  const firstUser = connectedUsers[0] || null;
+  const lastUser = connectedUsers.length > 1 ? connectedUsers[connectedUsers.length - 1] : null;
+
+  const candidates = [];
+  let cur = el ? el.parentElement : null;
+  while (cur && cur !== document.documentElement && cur !== document.body) {
+    const oy = getComputedStyle(cur).overflowY;
+    const scrollableRange = cur.scrollHeight - cur.clientHeight;
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && scrollableRange > 8 && cur.clientHeight >= 160) {
+      const coversConversation = (!firstUser || cur.contains(firstUser)) && (!lastUser || cur.contains(lastUser));
+      candidates.push({ el: cur, coversConversation, scrollableRange });
+    }
+    cur = cur.parentElement;
+  }
+
+  // 最优：覆盖整段会话的最内层滚动容器
+  const convScroller = candidates.find(c => c.coversConversation);
+  if (convScroller) return convScroller.el;
+
+  // 次优：可滚范围最大的容器（避开小气泡）
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.scrollableRange - a.scrollableRange);
+    return candidates[0].el;
+  }
+
+  return document.scrollingElement || document.documentElement;
+}
+
+// 计算目标气泡顶部应停靠的视口 Y 坐标：避开 ChatGPT / Gemini / Claude 顶部固定栏并留出呼吸边距
+function getDesiredTopForScroll(scrollEl) {
+  const isDocScroll = (
+    scrollEl === document.documentElement ||
+    scrollEl === document.body ||
+    scrollEl === document.scrollingElement
+  );
+  const containerTop = isDocScroll ? 0 : Math.max(0, scrollEl.getBoundingClientRect().top);
+  let stickyBottom = containerTop;
+
+  const headers = document.querySelectorAll('header, [role="banner"], nav, [class*="header"], [class*="topbar"], [class*="top-bar"]');
+  for (const h of headers) {
+    if (h.id === 'ai-toc-container' || h.closest('#ai-toc-container')) continue;
+    const style = getComputedStyle(h);
+    if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) continue;
+    if (style.position !== 'fixed' && style.position !== 'sticky') continue;
+    const r = h.getBoundingClientRect();
+    // 仅计入覆盖页面顶部的横条导航（排除侧边栏）
+    if (r.height > 24 && r.height <= 110 && r.width > window.innerWidth * 0.35 &&
+        r.top <= containerTop + 8 && r.bottom > stickyBottom) {
+      stickyBottom = r.bottom;
+    }
+  }
+  return Math.round(stickyBottom + 16);
+}
+
+// 兼容普通布局与 flex-direction:column-reverse 的瞬时增量滚动
+function scrollByInstant(scrollEl, deltaY) {
+  if (!scrollEl || Math.abs(deltaY) < 1) return false;
+  const before = scrollEl.scrollTop;
+  if (typeof scrollEl.scrollBy === 'function') {
+    scrollEl.scrollBy({ top: deltaY, behavior: 'instant' });
+  } else {
+    scrollEl.scrollTop = before + deltaY;
+  }
+  return Math.abs(scrollEl.scrollTop - before) >= 1;
+}
+
+// 进行中的跳转收敛控制器：新跳转或用户手动滚动时立即中止旧校正
+let activeJumpCancel = null;
+
+// 迭代收敛滚动：原生 scrollIntoView({ behavior:'instant' }) 保障命中真正滚动链 + scrollBy 精准避让顶栏 + 多帧收敛防 content-visibility 漂移
+function scrollToElementPrecisely(item, div) {
+  if (activeJumpCancel) activeJumpCancel();
+
+  let cancelled = false;
+  const timers = [];
+  let rafId = null;
+
+  const onUserInterrupt = (e) => {
+    const container = document.getElementById('ai-toc-container');
+    if (e.target && ((container && container.contains(e.target)) || (peekEl && peekEl.contains(e.target)))) {
+      return;
+    }
+    cleanup();
+  };
+
+  const cleanup = () => {
+    if (cancelled) return;
+    cancelled = true;
+    timers.forEach(clearTimeout);
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    window.removeEventListener('wheel', onUserInterrupt, true);
+    window.removeEventListener('touchstart', onUserInterrupt, true);
+    window.removeEventListener('pointerdown', onUserInterrupt, true);
+    if (activeJumpCancel === cleanup) activeJumpCancel = null;
+  };
+
+  activeJumpCancel = cleanup;
+  window.addEventListener('wheel', onUserInterrupt, true);
+  window.addEventListener('touchstart', onUserInterrupt, true);
+  window.addEventListener('pointerdown', onUserInterrupt, true);
+
+  manualActiveLockUntil = performance.now() + 700;
+  if (div) highlightActive(div);
+
+  let settledStreak = 0;
+  const debugLog = {
+    platform: currentPlatform,
+    stableId: item.stableId,
+    text: (item.text || '').slice(0, 40),
+    passes: []
+  };
+
+  const alignOnce = (passName) => {
+    if (cancelled) return false;
+    let target = resolveTargetElement(item);
+    if (!target) {
+      if (currentPlatform === 'chatgpt') parseChatGPT();
+      else if (currentPlatform === 'gemini') parseGemini();
+      else if (currentPlatform === 'claude') parseClaude();
+      const refreshed = tocItems.find(t => t.stableId === item.stableId);
+      target = resolveTargetElement(refreshed || item);
+    }
+    const anchor = getScrollAnchorElement(target);
+    if (!anchor) return false;
+
+    const scrollEl = getScrollContainerFor(anchor);
+    const desiredTop = getDesiredTopForScroll(scrollEl);
+    let delta = anchor.getBoundingClientRect().top - desiredTop;
+
+    if (Math.abs(delta) <= 4) {
+      debugLog.passes.push({ passName, delta: Math.round(delta), settled: true });
+      window.__aiTocLastJump = debugLog;
+      settledStreak++;
+      if (settledStreak >= 2) {
+        cleanup();
+        return true;
+      }
+      return false;
+    }
+    settledStreak = 0;
+
+    let moved = false;
+    // 大跨度时先走浏览器原生 instant scrollIntoView，确保即使存在嵌套/特殊滚动容器也一定把目标带进视口
+    if (Math.abs(delta) > 120) {
+      const beforeTop = scrollEl.scrollTop;
+      try {
+        anchor.scrollIntoView({ behavior: 'instant', block: 'start' });
+      } catch (e) {
+        anchor.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+      if (Math.abs(scrollEl.scrollTop - beforeTop) >= 1) moved = true;
+      delta = anchor.getBoundingClientRect().top - desiredTop;
+    }
+
+    if (Math.abs(delta) > 4) {
+      if (scrollByInstant(scrollEl, delta)) moved = true;
+    }
+
+    const afterTop = Math.round(anchor.getBoundingClientRect().top);
+    debugLog.scrollEl = scrollEl.className || scrollEl.tagName;
+    debugLog.desiredTop = desiredTop;
+    debugLog.passes.push({ passName, afterTop, errorPx: afterTop - desiredTop, moved });
+    window.__aiTocLastJump = debugLog;
+
+    // 既未到达目标也无法继续滚动（如最后一条提问已触底），直接结束
+    if (!moved && Math.abs(afterTop - desiredTop) > 4) {
+      cleanup();
+      return true;
+    }
+    return false;
+  };
+
+  alignOnce('t0');
+
+  rafId = requestAnimationFrame(() => {
+    rafId = null;
+    if (alignOnce('raf')) return;
+    [60, 140, 260, 420, 620].forEach((ms, i, arr) => {
+      timers.push(setTimeout(() => {
+        const done = alignOnce(`t${ms}`);
+        if (!done && i === arr.length - 1) cleanup();
+      }, ms));
+    });
+  });
+}
+
+// 虚拟滚动定向寻址：当目标消息被宿主移出 DOM 时，先按比例定位，再按当前已挂载消息序号分步上下搜寻直到挂载后精准落位
+function seekVirtualizedItem(item, div) {
+  if (activeJumpCancel) activeJumpCancel();
+
+  const userItems = tocItems.filter(t => t.type === 'user');
+  const targetIdx = userItems.findIndex(t => t.stableId === item.stableId);
+  if (targetIdx < 0) return;
+
+  const scrollEl = getChatGPTScrollEl();
+  if (!scrollEl) return;
+
+  let cancelled = false;
+  let timer = null;
+
+  const onUserInterrupt = (e) => {
+    const container = document.getElementById('ai-toc-container');
+    if (e.target && ((container && container.contains(e.target)) || (peekEl && peekEl.contains(e.target)))) {
+      return;
+    }
+    cleanup();
+  };
+
+  const cleanup = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (timer) clearTimeout(timer);
+    window.removeEventListener('wheel', onUserInterrupt, true);
+    window.removeEventListener('touchstart', onUserInterrupt, true);
+    window.removeEventListener('pointerdown', onUserInterrupt, true);
+    if (activeJumpCancel === cleanup) activeJumpCancel = null;
+  };
+
+  activeJumpCancel = cleanup;
+  window.addEventListener('wheel', onUserInterrupt, true);
+  window.addEventListener('touchstart', onUserInterrupt, true);
+  window.addEventListener('pointerdown', onUserInterrupt, true);
+
+  manualActiveLockUntil = performance.now() + 2000;
+  if (div) highlightActive(div);
+
+  // 第 0 步：优先用记录的距底像素距离（distFromBottom）一步直达目标虚拟窗口，缺失时退回按比例估算
+  const desiredTop = getDesiredTopForScroll(scrollEl);
+  const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+  const cachedItem = knownUserMap.get(item.stableId) || item;
+  let estTop;
+  if (typeof cachedItem.distFromBottom === 'number') {
+    estTop = Math.min(maxScroll, Math.max(0, Math.round(scrollEl.scrollHeight - cachedItem.distFromBottom - desiredTop)));
+  } else {
+    const ratio = userItems.length > 1 ? targetIdx / (userItems.length - 1) : 0;
+    estTop = Math.round(maxScroll * ratio);
+  }
+  if (typeof scrollEl.scrollTo === 'function') {
+    scrollEl.scrollTo({ top: estTop, behavior: 'instant' });
+  } else {
+    scrollEl.scrollTop = estTop;
+  }
+
+  let attempts = 0;
+  const maxAttempts = 12;
+
+  const stepSearch = () => {
+    if (cancelled) return;
+    parseChatGPT();
+    const matched = tocItems.find(t => t.stableId === item.stableId)
+      || tocItems.find(t => t.type === 'user' && t.text === item.text);
+    if (matched && resolveTargetElement(matched)) {
+      cleanup();
+      scrollToElementPrecisely(matched, div);
+      return;
+    }
+
+    if (++attempts >= maxAttempts) {
+      cleanup();
+      return;
+    }
+
+    // 根据当前已挂载在 DOM 里的提问索引判断目标在上方还是下方
+    const latestUsers = tocItems.filter(t => t.type === 'user');
+    const latestTargetIdx = latestUsers.findIndex(t => t.stableId === item.stableId);
+    const mountedIndices = [];
+    latestUsers.forEach((u, i) => {
+      if (resolveTargetElement(u)) mountedIndices.push(i);
+    });
+    const stepPx = Math.max(Math.round(scrollEl.clientHeight * 0.72), 260);
+    let dir = 0;
+    if (mountedIndices.length > 0 && latestTargetIdx >= 0) {
+      const minMounted = mountedIndices[0];
+      const maxMounted = mountedIndices[mountedIndices.length - 1];
+      if (latestTargetIdx < minMounted) dir = -1;
+      else if (latestTargetIdx > maxMounted) dir = 1;
+    }
+    if (dir === 0) {
+      cleanup();
+      return;
+    }
+    if (!scrollByInstant(scrollEl, dir * stepPx)) {
+      cleanup();
+      return;
+    }
+    timer = setTimeout(stepSearch, 180);
+  };
+
+  timer = setTimeout(stepSearch, 200);
+}
+
+// 跳转到某条提问对应的页面元素（目录行与悬停浮卡共用）
+function jumpToItem(item, div) {
+  try {
+    let target = resolveTargetElement(item);
+
+    // 动态页面中节点可能刚被重建：先强制刷新一次 DOM 解析，优先按 stableId 精确回找
+    if (!target) {
+      if (currentPlatform === 'chatgpt') parseChatGPT();
+      else if (currentPlatform === 'gemini') parseGemini();
+      else if (currentPlatform === 'claude') parseClaude();
+
+      const newItem = tocItems.find(t => t.stableId === item.stableId)
+        || tocItems.find(t => t.type === item.type && t.text === item.text);
+      if (newItem) {
+        item = newItem;
+        target = resolveTargetElement(newItem);
+      }
+    }
+
+    if (target) {
+      scrollToElementPrecisely(item, div);
+    } else if (item.type === 'user' && currentPlatform === 'chatgpt') {
+      seekVirtualizedItem(item, div);
+    }
+  } catch (err) {
+    console.error('[AI Chat TOC] jump failed:', err);
+  }
 }
 
 function highlightActive(activeDiv) {
